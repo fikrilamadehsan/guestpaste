@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """guestpaste — a tiny guestbook whose database is a pastebin.
 
-Signing the book turns each entry into a paste on freepastebin.com; the
-list of entry paste IDs is kept in a small local JSON state file.
+Signing the book turns each entry into a paste on freepastebin.com. A
+separate "index" paste holds the JSON list of entry paste IDs, so the
+guestbook can be rebuilt from the pastebin alone. Because freepastebin
+pastes are immutable (the API at https://freepastebin.com/docs has no
+update or delete endpoint), every signature creates a fresh index paste;
+the newest index ID is remembered in a small local JSON state file.
 """
 
 import argparse
@@ -74,7 +78,13 @@ class FreePastebinClient:
 
 
 class Guestbook:
-    """Sign the book; each entry is one paste, IDs noted in a state file."""
+    """Sign the book; each entry is one paste, listed in an index paste.
+
+    freepastebin pastes can't be edited, so the index is rebuilt (as a
+    brand-new paste) every time someone signs. The state file stores the
+    current index paste ID plus a mirror of the entry IDs, so the book
+    survives even if the index paste ever disappears.
+    """
 
     def __init__(self, client, state_path=STATE_PATH):
         self.client = client
@@ -85,7 +95,7 @@ class Guestbook:
             with open(self.state_path, encoding="utf-8") as fh:
                 return json.load(fh)
         except (OSError, ValueError):
-            return {"entry_ids": []}
+            return {"index_paste_id": None, "entry_ids": []}
 
     def _save_state(self, state):
         with open(self.state_path, "w", encoding="utf-8") as fh:
@@ -93,7 +103,17 @@ class Guestbook:
             fh.write("\n")
 
     def entry_ids(self):
-        return list(self._load_state().get("entry_ids", []))
+        state = self._load_state()
+        index_id = state.get("index_paste_id")
+        if index_id:
+            try:
+                index = json.loads(self.client.get_raw(index_id))
+                return [str(paste_id) for paste_id in index["entries"]]
+            except (PastebinError, ValueError, KeyError, TypeError):
+                # The index paste is unreachable or mangled; the local
+                # mirror is our best guess until the next sign.
+                pass
+        return list(state.get("entry_ids", []))
 
     def sign(self, name, message):
         entry = {
@@ -104,9 +124,16 @@ class Guestbook:
         created = self.client.create_paste(
             json.dumps(entry, ensure_ascii=False), title="guestpaste: %s" % name
         )
-        state = self._load_state()
-        state.setdefault("entry_ids", []).append(created["id"])
-        self._save_state(state)
+        paste_ids = self.entry_ids()
+        paste_ids.append(created["id"])
+        # Pastes are immutable, so "updating" the index means writing it
+        # out again as a new paste and remembering the new ID.
+        index = self.client.create_paste(
+            json.dumps({"entries": paste_ids}), title="guestpaste index"
+        )
+        self._save_state(
+            {"index_paste_id": index["id"], "entry_ids": paste_ids}
+        )
         return entry
 
     def entries(self):
