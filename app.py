@@ -176,7 +176,7 @@ def render_page(entries, error=None):
   .message { white-space: pre-wrap; }
   .empty { color: #777; font-style: italic; }
   form td { padding: 0.25rem 0.5rem 0.25rem 0; }
-  textarea { width: 100%; }
+  textarea { width: 100%%; }
   .error { color: #a00; }
   footer { margin-top: 2rem; color: #777; font-size: 0.85rem; }
 </style>
