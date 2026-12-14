@@ -128,6 +128,14 @@ class GuestbookTest(unittest.TestCase):
         del self.pastebin.pastes[state["index_paste_id"]]
         self.assertEqual(self.book.entry_ids(), state["entry_ids"])
 
+    def test_entries_skips_pastes_that_are_gone_or_mangled(self):
+        self.book.sign("Amara", "one")
+        self.book.sign("Bram", "two")
+        first, second = self.book.entry_ids()
+        del self.pastebin.pastes[first]
+        self.pastebin.pastes[second] = "this is not json {{{"
+        self.assertEqual(self.book.entries(), [])
+
     def test_entries_fetches_raw_content_for_every_id(self):
         self.book.sign("Amara", "one")
         self.book.sign("Bram", "two")
@@ -204,9 +212,9 @@ class HandlerTest(unittest.TestCase):
     def setUp(self):
         self.pastebin = FakePastebin()
         self.tmp = tempfile.TemporaryDirectory()
-        state_path = os.path.join(self.tmp.name, "state.json")
+        self.state_path = os.path.join(self.tmp.name, "state.json")
         book = app.Guestbook(
-            app.FreePastebinClient(opener=self.pastebin), state_path
+            app.FreePastebinClient(opener=self.pastebin), self.state_path
         )
         self.server = app.build_server("127.0.0.1", 0, book)
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
@@ -258,6 +266,22 @@ class HandlerTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(self.base + "/nope")
         self.assertEqual(ctx.exception.code, 404)
+
+    def test_post_sign_truncates_oversized_fields(self):
+        opener = urllib.request.build_opener(NoRedirect)
+        data = urllib.parse.urlencode(
+            {"name": "n" * 300, "message": "m" * 5000}
+        ).encode()
+        request = urllib.request.Request(self.base + "/sign", data=data, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(request)
+        self.assertEqual(ctx.exception.code, 303)
+        with open(self.state_path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        index = json.loads(self.pastebin.pastes[state["index_paste_id"]])
+        entry = json.loads(self.pastebin.pastes[index["entries"][0]])
+        self.assertEqual(entry["name"], "n" * app.MAX_NAME)
+        self.assertEqual(entry["message"], "m" * app.MAX_MESSAGE)
 
 
 if __name__ == "__main__":

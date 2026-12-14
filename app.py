@@ -139,7 +139,12 @@ class Guestbook:
     def entries(self):
         found = []
         for paste_id in self.entry_ids():
-            found.append(json.loads(self.client.get_raw(paste_id)))
+            try:
+                found.append(json.loads(self.client.get_raw(paste_id)))
+            except (PastebinError, ValueError):
+                # An entry paste that vanished or got mangled: show the
+                # rest of the book rather than the error page.
+                continue
         return found
 
 
@@ -223,7 +228,8 @@ class GuestbookHandler(BaseHTTPRequestHandler):
             self._redirect("/?error=empty")
             return
         try:
-            self.guestbook.sign(name, message)
+            # The HTML form enforces these too; this is for everyone else.
+            self.guestbook.sign(name[:MAX_NAME], message[:MAX_MESSAGE])
         except PastebinError as exc:
             self._respond_html(502, render_page([], "freepastebin hiccup: %s" % exc))
             return
